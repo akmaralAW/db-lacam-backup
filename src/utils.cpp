@@ -69,6 +69,7 @@ bool is_close_config(std::vector<Eigen::VectorXd> Q1, std::vector<Eigen::VectorX
   int cnt = 0;
   for (size_t i = 0; i < Q1.size(); i++)
   {
+    std::cout << "robot " << i << " distance to goal: " << robot->distance(Q1.at(i), Q2.at(i)) << std::endl;
     if (robot->distance(Q1.at(i), Q2.at(i)) <= threshold)
       cnt++;
   }

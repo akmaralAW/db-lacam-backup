@@ -85,12 +85,13 @@ int main(int argc, char *argv[])
   }
   auto start_time = std::chrono::steady_clock::now();
   YAML::Node cfg = YAML::LoadFile(cfgFile);
-  // cfg = cfg["db-lacam"]["default"];
+  cfg = cfg["db-lacam"]["default"];
   Options_tdbastar planner_options;
   planner_options.outFile = outputFile;
-  planner_options.cost_delta_factor = 1;
+  planner_options.cost_delta_factor = 0; // 1?
   planner_options.fix_seed = 1;
   planner_options.delta = cfg["delta_0"].as<float>();
+  planner_options.alpha = cfg["alpha"].as<float>();
   planner_options.goal_delta = cfg["goal_delta"].as<float>();
   planner_options.max_motions = cfg["num_primitives_0"].as<size_t>();
   std::cout << "*** options for dblacam search ***" << std::endl;
@@ -115,13 +116,16 @@ int main(int argc, char *argv[])
   std::string motionsFile;
   if (problem.robotTypes[0] == "unicycle1_v0" || problem.robotTypes[0] == "unicycle1_sphere_v0")
   {
-    // motionsFile = "../new_format_motions/unicycle1_v0/unit_length/unicycle1_v0.bin.im.bin.sp.bin";
     motionsFile = "../new_format_motions/unicycle1_v0/spread/unicycle1_v0.bin.im.bin.sp.bin";
   }
   else if (problem.robotTypes[0] == "integrator1_2d_v0")
   {
     motionsFile = "../new_format_motions/integrator1_2d_v0/unit_length2/integrator1_2d_v0.bin.im.bin.sp.bin";
     // motionsFile = "../new_format_motions/integrator1_2d_v0/my_motions2.bin"; // handcrafted for debugging
+  }
+  else if (problem.robotTypes[0] == "quad3d_v0")
+  {
+    motionsFile = "../new_format_motions/quad3d_v0/quad3d_v0.bin.im.bin.sp1.bin.ca.bin.msgpack";
   }
   else
   {
@@ -134,7 +138,7 @@ int main(int argc, char *argv[])
                              planner_options.max_motions, planner_options.cut_actions,
                              /*shuffle*/ false, planner_options.check_cols);
 
-  disable_motions(robots[0], problem.robotTypes[0], planner_options.delta, /*filter duplicates*/ true, /*alpha*/ 0.5,
+  disable_motions(robots[0], problem.robotTypes[0], planner_options.delta * 2, /*filter duplicates*/ true, /*alpha*/ planner_options.alpha,
                   planner_options.max_motions, motions);
 
   planner_options.motions_ptr = &motions;
@@ -197,7 +201,7 @@ int main(int argc, char *argv[])
   {
     T_m->add(&motions.at(i));
   }
-  Expander expander(robots[0].get(), T_m, planner_options.alpha * planner_options.delta, /*add static motion*/ true); // false for integrator1
+  Expander expander(robots[0].get(), T_m, planner_options.alpha * planner_options.delta, /*add static motion*/ false); // false for integrator1
   // for LaCam
   std::vector<std::shared_ptr<Heu_fun>> h_funs;
   std::vector<std::shared_ptr<AStarNode>> dbN_start;

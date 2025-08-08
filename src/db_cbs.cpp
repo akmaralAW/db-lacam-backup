@@ -141,6 +141,10 @@ int main(int argc, char *argv[])
     {
       motionsFile = "../new_format_motions/integrator1_2d_v0/unit_length2/integrator1_2d_v0.bin.im.bin.sp.bin";
     }
+    else if (robotType == "quad3d_v0")
+    {
+      motionsFile = "../new_format_motions/quad3d_v0/quad3d_v0.bin.im.bin.sp1.bin.ca.bin.msgpack";
+    }
     else
     {
       throw std::runtime_error("Unknown motion filename for this robottype!");
@@ -167,7 +171,7 @@ int main(int argc, char *argv[])
       options_tdbastar.motionsFile = all_motionsFile[i];
       load_motion_primitives_new(options_tdbastar.motionsFile, *robot, robot_motions[problem.robotTypes[i]],
                                  options_tdbastar.max_motions,
-                                 options_tdbastar.cut_actions, /*shuffle*/ true, options_tdbastar.check_cols);
+                                 options_tdbastar.cut_actions, /*shuffle*/ false, options_tdbastar.check_cols);
     }
     if (robot->name == "car_with_trailers")
     {
@@ -191,7 +195,6 @@ int main(int argc, char *argv[])
     options_tdbastar.delta = cfg["heuristic1_delta"].as<float>();
     options_tdbastar.max_motions = cfg["heuristic1_num_primitives_0"].as<size_t>();
     std::cout << "Running the reverse search" << std::endl;
-    options_tdbastar.delta = cfg["heuristic1_delta"].as<float>();
     for (const auto &robot : robots)
     {
       if (robot_motions_reverse.find(problem.robotTypes[robot_id]) == robot_motions_reverse.end())
@@ -222,6 +225,7 @@ int main(int argc, char *argv[])
   problem.starts = problem_original.starts;
   problem.goals = problem_original.goals;
   options_tdbastar.delta = cfg["delta_0"].as<float>();
+  options_tdbastar.max_motions = cfg["num_primitives_0"].as<size_t>();
   for (size_t iteration = 0;; ++iteration)
   {
     if (iteration > 0)
@@ -306,6 +310,7 @@ int main(int argc, char *argv[])
         {
           return 0;
         }
+        return 0;
         break;
       }
       ++expands;

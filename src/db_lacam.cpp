@@ -59,7 +59,7 @@ LaCAM::LaCAM(const dynobench::Problem _problem,
       order(robots.size(), 0),
       loop_cnt(0)
 {
-  tmp_traj_wrapper.allocate_size(/*max_traj_size*/ 40, robots.at(0)->nx, robots.at(0)->nu);
+  tmp_traj_wrapper.allocate_size(/*max_traj_size*/ 200, robots.at(0)->nx, robots.at(0)->nu);
 }
 
 LaCAM::~LaCAM() {}
@@ -76,6 +76,9 @@ MultiRobotTrajectory LaCAM::solve()
   auto H_init = new HNode(h_id, problem.starts, dbNodes, order);
   OPEN.push_front(H_init);
   EXPLORED[H_init->Q] = H_init;
+  // DEBUG
+  double best_distance_to_goal = 5000;
+  Eigen::VectorXd best_distance_state;
   // search loop
   solver_info(2, "search iteration begins");
   while (!OPEN.empty() && !is_expired(timelimit))
@@ -89,13 +92,10 @@ MultiRobotTrajectory LaCAM::solve()
     // do not pop here!
     auto H = OPEN.front(); // high-level node
     std::cout << "Loop count: " << loop_cnt << std::endl;
-    // std::cout << "OPEN size: " << OPEN.size() << std::endl;
-    // std::cout << "HL Node taken! ID: " << H->id << ", Search tree size: " << H->search_tree.size() << std::endl;
     H->order = get_sorted_order(robots, H->Q, problem.goals);
     if (H->parent != nullptr)
-      // std::cout << "Parent HL ID: " << H->parent->id << std::endl;
       // check goal condition
-      if (H_goal == nullptr && is_close_config(H->Q, problem.goals, robots.at(0), /*threshold*/ 0.5))
+      if (H_goal == nullptr && is_close_config(H->Q, problem.goals, robots.at(0), /*threshold*/ 1.)) // HARD-CODED!
       {
         H_goal = H;
         solver_info(2, "found solution!");
@@ -110,34 +110,36 @@ MultiRobotTrajectory LaCAM::solve()
     }
     auto L = H->search_tree.front();
     H->search_tree.pop();
-    // std::cout << "Search tree size (after pop): " << H->search_tree.size() << std::endl;
     // get applicable motions once
     std::vector<std::shared_ptr<AStarNode>> dbN_to;
-    // std::cout << "Current states for applicable motions expansion!" << std::endl;
     for (size_t r = 0; r < robots.size(); r++)
     {
-      // std::cout << H->dbN[r]->state_eig.format(dynobench::FMT) << std::endl;
       get_applicable_trajs_precise(H->dbN[r], rolled_robot_data[r], r);
       dbN_to.push_back(std::make_shared<AStarNode>());
+      double distance_to_goal = robots[r]->distance(H->dbN[r]->state_eig, problem.goals[r]);
+      if (distance_to_goal < best_distance_to_goal)
+      {
+        best_distance_to_goal = distance_to_goal;
+        best_distance_state = H->dbN[r]->state_eig;
+        std::cout << " best distance to goal: " << best_distance_to_goal << std::endl;
+        std::cout << best_distance_state.format(dynobench::FMT) << std::endl;
+      }
     }
     // low level search
     if (L->depth < H->Q.size())
     {
       const auto i = H->order[L->depth];
       assert(!rolled_robot_data[i].trajectories.empty());
-      // std::cout << "robot " << i << " H->search_tree is being added with" << std::endl;
       for (size_t j = 0; j < rolled_robot_data[i].trajectories.size(); j++)
       {
         dynobench::Trajectory u_traj = rolled_robot_data[i].trajectories[j];
         Eigen::VectorXd u_state = rolled_robot_data[i].trajectories[j].goal; // last state of the motion
-        // std::cout << u_state.format(dynobench::FMT) << std::endl;
         if (!robots[i]->is_state_valid(u_state))
           continue;
         auto u_dbN = std::make_shared<AStarNode>();
         u_dbN->state_eig = u_state;
         u_dbN->gScore = rolled_robot_data[i].last_state_g[j];
         u_dbN->hScore = rolled_robot_data[i].last_state_h[j];
-        // std::cout << "hScore: " << rolled_robot_data[i].last_state_h[j] << std::endl;
         H->search_tree.push(new LNode(L, i, u_traj, u_state, u_dbN));
       }
     }
@@ -174,6 +176,8 @@ MultiRobotTrajectory LaCAM::solve()
       EXPLORED[H_new->Q] = H_new;
     }
   }
+  // DEBUG if OPEN is empty
+  export_node_expansion();
   // backtrack the solution
   {
     auto H = H_goal;
@@ -206,98 +210,8 @@ MultiRobotTrajectory LaCAM::solve()
             << "  loop_cnt:" << std::setw(8) << loop_cnt << "\t";
   return solution;
 }
-// without rollout. h-vlaue is for the "expected state", but can diverge hugely with unicycle dynamics
-void LaCAM::get_applicable_trajs(std::shared_ptr<AStarNode> db_node, RobotData &robot_data, size_t robot_id)
-{
-  // clear
-  tmp_lazy_trajs.clear();
-  tmp_traj_wrappers.clear();
-  robot_data.clear();
-  // i. expand applicable motions
-  expander.expand_lazy(db_node->state_eig, tmp_lazy_trajs);
-  auto ff = validity_checker(robots[robot_id]);
-  int num_valid_states = -1;
-  double min_f = std::numeric_limits<double>::max();
-  double max_f = std::numeric_limits<double>::lowest();
-  double gScore = 0;
-  double hScore;
-  for (size_t j = 0; j < tmp_lazy_trajs.size(); j++)
-  {
-    auto &lazy_traj = tmp_lazy_trajs[j];
-    tmp_traj_wrapper.set_size(lazy_traj.motion->traj.states.size());
-    num_valid_states = -1;
-    lazy_traj.compute(tmp_traj_wrapper, /*forward*/ true, /*check_state*/ &ff,
-                      &num_valid_states);
-    if (num_valid_states && num_valid_states < 1)
-    {
-      std::cout << "num_valid_states failed" << std::endl;
-      continue;
-    }
-    if (num_valid_states < lazy_traj.motion->traj.states.size())
-    {
-      continue;
-    }
-    Eigen::VectorXd tmp_state = tmp_traj_wrapper.get_state(tmp_traj_wrapper.get_size() - 1);
-    // hScore = robots[robot_id]->distance(tmp_state, problem.goals[robot_id]); // for single integrator, if the env is small
-    hScore = h_funs[robot_id]->h(tmp_state); // for the last state of the motion
-    double cost_motion = (tmp_traj_wrapper.get_size() - 1) * robots[robot_id]->ref_dt;
-    gScore = db_node->gScore + cost_motion;
-    tmp_traj_wrapper.last_state_g = gScore;
-    tmp_traj_wrapper.last_state_h = hScore;
-    tmp_traj_wrapper.last_state_f = gScore + hScore;
-    if (tmp_traj_wrapper.last_state_f < min_f)
-      min_f = tmp_traj_wrapper.last_state_f;
-    if (tmp_traj_wrapper.last_state_f > max_f)
-      max_f = tmp_traj_wrapper.last_state_f;
-    tmp_traj_wrappers.push_back(tmp_traj_wrapper);
-  }
-  // ii. sort/cluster based on f-value
-  dynobench::TrajWrapper wr;
-  std::vector<dynobench::TrajWrapper> sorted_traj_wrappers = wr.GetTopNPerClusterByLastStateF(tmp_traj_wrappers, /*range*/ 0.3, min_f, max_f, /*N*/ 8);
-  // ii. rollout trajs - env collision free
-  Eigen::VectorXd x0 = db_node->state_eig;
-  for (size_t k = 0; k < sorted_traj_wrappers.size(); k++)
-  {
-    auto &traj_wrap = sorted_traj_wrappers[k];
-    std::vector<Eigen::VectorXd> us = traj_wrap.get_actions();
-    std::vector<Eigen::VectorXd> xs(us.size() + 1,
-                                    Eigen::VectorXd::Zero(robots[robot_id]->nx));
-    int num_valid_states = -1;
-    robots[robot_id]->rollout(x0, us, xs, &ff,
-                              &num_valid_states);
-    if (num_valid_states && num_valid_states < xs.size())
-    {
-      std::cout << "rollout, state violations" << std::endl;
-      continue;
-    }
-    dynobench::Trajectory traj;
-    traj.states.clear();
-    traj.actions.clear();
-    traj.start = x0;
-    traj.states = xs;
-    traj.actions = us;
-    traj.goal = traj.states.back();
-    // check for collision with the env
-    Motion motion;
-    traj_to_motion(traj, *(robots[robot_id]), motion, /*compute collision*/ true);
-    assert(motion.collision_manager);
-    assert(robots[robot_id]->env.get());
-    fcl::DefaultCollisionData<double> collision_data;
-    motion.collision_manager->collide(robots[robot_id]->env.get(), &collision_data,
-                                      fcl::DefaultCollisionFunction<double>);
-    if (collision_data.result.isCollision())
-      continue;
-
-    robot_data.trajectories.push_back(traj);
-    // need for the Node update
-    robot_data.last_state_g.push_back(traj_wrap.last_state_g);
-    robot_data.last_state_h.push_back(traj_wrap.last_state_h);
-    if (robot_id == 1)
-      expanded_trajs.push_back(traj);
-  }
-}
-
 // compute h-value after rollout
+// make sure that quaternions are normalized
 void LaCAM::get_applicable_trajs_precise(std::shared_ptr<AStarNode> db_node, RobotData &robot_data, size_t robot_id)
 {
   // clear
@@ -311,7 +225,6 @@ void LaCAM::get_applicable_trajs_precise(std::shared_ptr<AStarNode> db_node, Rob
   double gScore = 0;
   double min_h = std::numeric_limits<double>::max();
   double max_h = std::numeric_limits<double>::lowest();
-
   for (size_t j = 0; j < tmp_lazy_trajs.size(); j++)
   {
     auto &lazy_traj = tmp_lazy_trajs[j];
@@ -351,6 +264,13 @@ void LaCAM::get_applicable_trajs_precise(std::shared_ptr<AStarNode> db_node, Rob
       std::cout << "rollout, state violations" << std::endl;
       continue;
     }
+    if (x0.size() == 13 /*quad3d dynamics*/)
+    {
+      for (auto &state : xs)
+      {
+        robots[robot_id]->ensure(state);
+      }
+    }
     dynobench::Trajectory traj;
     traj.states.clear();
     traj.actions.clear();
@@ -377,10 +297,67 @@ void LaCAM::get_applicable_trajs_precise(std::shared_ptr<AStarNode> db_node, Rob
     if (last_state_h > max_h)
       max_h = last_state_h;
     // DEBUG
-    // if (robot_id == 0 && k % 5 == 0)
-    // expanded_trajs.push_back(traj);
+    if (robot_id == 0)
+      expanded_trajs.push_back(traj);
   }
-  robot_data = GetTopNPerClusterByH(tmp_data, /*range*/ 0.1, min_h, max_h, 1, /*shuffle*/ false); // range 0.1-0.5 for sparseness
+  // robot_data = GetTopNPerClusterByH(tmp_data, /*range*/ 0.04, min_h, max_h, 1, /*shuffle*/ false); // range 0.1-0.5 for sparseness
+  std::cout << "robot data trajs size (before): " << tmp_data.trajectories.size() << std::endl;
+  robot_data = GetFilteredUniqueTopByH(tmp_data, /*min_distance*/ 0.5, robot_id);
+  std::cout << "robot data trajs size: " << robot_data.trajectories.size() << std::endl;
+}
+
+RobotData LaCAM::GetFilteredUniqueTopByH(const RobotData &input, double min_distance, size_t robot_id)
+{
+  if (input.trajectories.empty())
+    return {};
+
+  struct IndexedData
+  {
+    size_t index;
+    double h;
+    double g;
+    dynobench::Trajectory traj;
+  };
+
+  std::vector<IndexedData> data;
+  for (size_t i = 0; i < input.trajectories.size(); ++i)
+  {
+    data.push_back({i, input.last_state_h[i], input.last_state_g[i], input.trajectories[i]});
+  }
+
+  // Sort by h (lowest first)
+  std::sort(data.begin(), data.end(), [](const IndexedData &a, const IndexedData &b)
+            {
+              if (a.h != b.h)
+                return a.h < b.h;
+              return a.g < b.g; });
+
+  RobotData result;
+
+  for (const auto &d : data)
+  {
+    const auto &new_final_state = d.traj.states.back();
+
+    bool too_close = false;
+    for (const auto &existing_traj : result.trajectories)
+    {
+      const auto &existing_final_state = existing_traj.states.back(); // (new_final_state - existing_final_state).norm() < min_distance
+      if (robots[robot_id]->distance(new_final_state, existing_final_state) < min_distance)
+      {
+        too_close = true;
+        break;
+      }
+    }
+
+    if (!too_close)
+    {
+      result.trajectories.push_back(d.traj);
+      result.last_state_h.push_back(d.h);
+      result.last_state_g.push_back(d.g);
+    }
+  }
+
+  return result;
 }
 
 RobotData LaCAM::GetTopNPerClusterByH(const RobotData &input, double range, double min_h, double max_h, size_t N = 4, bool shuffle = false)
