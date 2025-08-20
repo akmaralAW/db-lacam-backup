@@ -79,9 +79,6 @@ jobs:
         make -j$(nproc)
         make install
 
-        # Check that omplConfig.cmake exists
-        ls -l $HOME/__local/lib/cmake/ompl/omplConfig.cmake
-
     - name: Configure CMake
       run: |
         rm -rf ${{github.workspace}}/build
