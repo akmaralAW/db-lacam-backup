@@ -17,7 +17,7 @@ jobs:
     # The CMake configure and build commands are platform agnostic and should work equally well on Windows or Mac.
     # You can convert this to a matrix build if you need cross-platform coverage.
     # See: https://docs.github.com/en/free-pro-team@latest/actions/learn-github-actions/managing-complex-workflows#using-a-build-matrix
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
     - uses: actions/checkout@v3
@@ -59,35 +59,28 @@ jobs:
     #     cd ompl 
     #     git checkout e2994e5
     #     mkdir build && cd build && cmake .. -DCMAKE_INSTALL_PREFIX=$HOME/__local  && make install -j8
-    # - name: Install OMPL from source
-    #   run: |
-    #     wget https://ompl.kavrakilab.org/core/install-ompl-ubuntu.sh
-    #     chmod u+x install-ompl-ubuntu.sh
-    #     ./install-ompl-ubuntu.sh 
-
-    - name: Install OMPL
+    - name: Install OMPL from source
       run: |
-        sudo apt install libompl-dev -y
-    # git clone https://github.com/ompl/ompl.git
-    # cd ompl
-    # git checkout e2994e5
+        git clone https://github.com/ompl/ompl.git
+        cd ompl
+        git checkout e2994e5
+    
+        mkdir -p build
+        cd build
+    
+        cmake .. \
+          -DCMAKE_INSTALL_PREFIX=$HOME/__local \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DOMPL_BUILD_PYBIND11_BINDINGS=OFF \
+          -DOMPL_BUILD_EXAMPLES=OFF \
+          -DOMPL_BUILD_TESTS=OFF \
+          -DOMPL_BUILD_CMAKE_CONFIG=ON
+    
+        make -j$(nproc)
+        make install
 
-    # mkdir -p build
-    # cd build
-
-    # cmake .. \
-    #   -DCMAKE_INSTALL_PREFIX=$HOME/__local \
-    #   -DCMAKE_BUILD_TYPE=Release \
-    #   -DOMPL_BUILD_PYBIND11_BINDINGS=OFF \
-    #   -DOMPL_BUILD_EXAMPLES=OFF \
-    #   -DOMPL_BUILD_TESTS=OFF \
-    #   -DOMPL_BUILD_CMAKE_CONFIG=ON
-
-    # make -j$(nproc)
-    # make install
-
-    # # Check that omplConfig.cmake exists
-    # ls -l $HOME/__local/lib/cmake/ompl/omplConfig.cmake
+        # Check that omplConfig.cmake exists
+        ls -l $HOME/__local/lib/cmake/ompl/omplConfig.cmake
 
     - name: Configure CMake
       run: |
