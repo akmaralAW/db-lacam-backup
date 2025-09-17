@@ -375,58 +375,97 @@ void extract_motion_primitives(dynobench::Problem &problem,
   }
 }
 
-bool sanity_check(
-    const dynobench::Trajectory &sol1,
-    const dynobench::Trajectory &sol2,
-    double robot_size = 0.4)
+size_t refined_traj_collides_with(
+    const std::vector<dynobench::Trajectory> &trajectories, // all robot trajs
+    const dynobench::Trajectory &trajectory_ref,            // refined trajectory
+    const std::vector<int> &ids,
+    std::shared_ptr<dynobench::Model_robot> &robot,
+    const std::string &robot_shape,
+    const Eigen::Vector3d &box_size = Eigen::Vector3d(0.5, 0.25, 1.0),
+    double sphere_radius = 0.4)
 {
   using CollisionGeometry = fcl::CollisionGeometryd;
   using CollisionObject = fcl::CollisionObjectd;
 
-  // --- Create robot shapes depending on type ---
-  std::shared_ptr<CollisionGeometry> geom1;
-  std::shared_ptr<CollisionGeometry> geom2;
-
-  geom1 = std::make_shared<fcl::Sphered>(robot_size);
-  geom2 = std::make_shared<fcl::Sphered>(robot_size);
-
-  CollisionObject obj1(geom1);
-  CollisionObject obj2(geom2);
-
+  std::shared_ptr<CollisionGeometry> geom;
+  if (robot_shape == "box")
+  {
+    geom = std::make_shared<fcl::Boxd>(box_size[0], box_size[1], box_size[2]);
+  }
+  else if (robot_shape == "sphere")
+  {
+    geom = std::make_shared<fcl::Sphered>(sphere_radius);
+  }
+  else
+  {
+    ERROR_WITH_INFO("not implemented");
+  }
   fcl::CollisionRequestd request;
   fcl::CollisionResultd result;
 
-  size_t max_t = std::max(sol1.states.size() - 1, sol2.states.size() - 1);
-
-  for (size_t t = 0; t <= max_t; ++t)
+  auto collide_two = [&](const dynobench::Trajectory &sol1,
+                         const dynobench::Trajectory &sol2) -> bool
   {
-    Eigen::VectorXd state1 = (t < sol1.states.size()) ? sol1.states[t] : sol1.states.back();
-    Eigen::VectorXd state2 = (t < sol2.states.size()) ? sol2.states[t] : sol2.states.back();
+    CollisionObject obj1(geom);
+    CollisionObject obj2(geom);
+    std::vector<fcl::Transform3d> tmp_ts1(1);
+    std::vector<fcl::Transform3d> tmp_ts2(1);
 
-    fcl::Vector3d p1, p2;
-    if (state1.size() >= 3 && state2.size() >= 3)
+    size_t max_t = std::max(sol1.states.size() - 1, sol2.states.size() - 1);
+
+    for (size_t t = 0; t <= max_t; ++t)
     {
-      p1 = fcl::Vector3d(state1[0], state1[1], state1[2]);
-      p2 = fcl::Vector3d(state2[0], state2[1], state2[2]);
+      Eigen::VectorXd state1 =
+          (t < sol1.states.size()) ? sol1.states[t] : sol1.states.back();
+      Eigen::VectorXd state2 =
+          (t < sol2.states.size()) ? sol2.states[t] : sol2.states.back();
+
+      // update the state of the collision object
+      robot->transformation_collision_geometries(
+          state1, tmp_ts1);
+      for (size_t i = 0; i < tmp_ts1.size(); i++)
+      {
+        fcl::Transform3d &transform = tmp_ts1[i];
+        obj1.setTranslation(
+            transform.translation());
+        obj1.setRotation(
+            transform.rotation());
+        obj1.computeAABB();
+      }
+
+      robot->transformation_collision_geometries(
+          state2, tmp_ts2);
+      for (size_t i = 0; i < tmp_ts2.size(); i++)
+      {
+        fcl::Transform3d &transform = tmp_ts2[i];
+        obj2.setTranslation(
+            transform.translation());
+        obj2.setRotation(
+            transform.rotation());
+        obj2.computeAABB();
+      }
+
+      result.clear();
+      fcl::collide(&obj1, &obj2, request, result);
+
+      if (result.isCollision())
+      {
+        return true;
+      }
     }
-    else
+    return false;
+  };
+
+  for (size_t j = 0; j < trajectories.size(); j++)
+  {
+    if (std::find(ids.begin(), ids.end(), (int)j) != ids.end())
+      continue; // skip if j is also in ids
+
+    if (collide_two(trajectory_ref, trajectories[j]))
     {
-      p1 = fcl::Vector3d(state1[0], state1[1], 0.0);
-      p2 = fcl::Vector3d(state2[0], state2[1], 0.0);
-    }
-
-    obj1.setTranslation(p1);
-    obj2.setTranslation(p2);
-
-    result.clear();
-    fcl::collide(&obj1, &obj2, request, result);
-
-    if (result.isCollision())
-    {
-      std::cout << "collision at timestep " << t << std::endl;
-      return false; // sanity check failed, they collide
+      return j;
     }
   }
 
-  return true; // no collisions detected
+  return -1;
 }

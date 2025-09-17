@@ -93,7 +93,7 @@ int main(int argc, char *argv[])
   }
   auto start_time = std::chrono::steady_clock::now();
   YAML::Node cfg = YAML::LoadFile(cfgFile);
-  // cfg = cfg["db-lacam"]["default"];
+  cfg = cfg["db-lacam"]["default"];
   // setup dblacam options
   Planner_options planner_options;
   planner_options.delta = cfg["delta_0"].as<float>();
@@ -106,7 +106,6 @@ int main(int argc, char *argv[])
   planner_options.merged_aabb = cfg["merged_aabb"].as<bool>();
   planner_options.refine_solution = cfg["refine_solution"].as<bool>();
   planner_options.print();
-  bool use_nn = false;
   Time_planner time_planner;
   // define the problem
   dynobench::Problem problem(inputFile);
@@ -138,7 +137,6 @@ int main(int argc, char *argv[])
   {
     // motionsFile = "../new_format_motions/integrator2_3d_v0/spread/integrator2_3d_v0.bin.im.bin.sp.bin";
     motionsFile = "../new_format_motions/integrator2_3d_v0/short/integrator2_3d_v0.bin.im.bin.sp.bin";
-    use_nn = true;
   }
   else
   {
@@ -257,11 +255,15 @@ int main(int argc, char *argv[])
 
   if (first_run_time.count() * 1000 < timelimit && planner_options.refine_solution)
   {
+    std::string robot_shape = (problem.robotTypes[0] == "unicycle1_v0") ? "box" : "sphere";
+    double radius = (problem.robotTypes[0] == "unicycle1_sphere_v0") ? 0.4 : 0.1;
+    Eigen::Vector3d box_size = Eigen::Vector3d(0.5, 0.25, 1.0);
     std::random_device rd;
     std::mt19937 gen(rd());
     std::vector<int> all_ids(robots.size());
+    std::vector<int> ids_tmp;
     auto start_time_refine = std::chrono::steady_clock::now();
-    int k = 0;
+    bool set_ids_tmp = true;
     while (true)
     {
       std::cout << "New Refine Itr" << std::endl;
@@ -282,18 +284,13 @@ int main(int argc, char *argv[])
       std::vector<std::shared_ptr<dynobench::Model_robot>> robots_tmp;
       Time_planner time_planner_tmp;
       // Option 1: randomly choose 2 distinct IDs
-      std::iota(all_ids.begin(), all_ids.end(), 0);
-      std::shuffle(all_ids.begin(), all_ids.end(), gen);
-      std::vector<int> ids_tmp(all_ids.begin(), all_ids.begin() + 2);
-
-      // Option 2: pick based on ratio = actual_cost / lower_bound_cost
-      // for (size_t j = 0; j < robots.size(); j++)
-      // {
-      //   ratios.push_back(solution.trajectories[j].cost / lower_bound_costs[j]);
-      // }
-      // std::uniform_int_distribution<> dist(1, robots.size());
-      // const auto num_refine_robots = std::max(1, std::min(dist(gen), int(robots.size() / 2)));
-      // std::vector<int> ids_tmp = pick_subset_robots(ratios, /*N*/ num_refine_robots, gen);
+      if (set_ids_tmp)
+      {
+        ids_tmp.clear();
+        std::iota(all_ids.begin(), all_ids.end(), 0);
+        std::shuffle(all_ids.begin(), all_ids.end(), gen);
+        ids_tmp.assign(all_ids.begin(), all_ids.begin() + 2);
+      }
       double old_cost = 0.;
       const auto deadline_tmp = Deadline(timelimit - elapsed.count());
       for (size_t i = 0; i < robots.size(); i++)
@@ -315,32 +312,41 @@ int main(int argc, char *argv[])
       LaCAM lacam_tmp(problem_tmp, dbN_start_tmp, expander, heuristics_rev_tmp, planner_options, robots_tmp, time_planner_tmp, dynamic_obstacles, /*verbose*/ 1, &deadline_tmp);
       // save stats
       MultiRobotTrajectory tmp_solution = lacam_tmp.solve();
-      // k++;
       if (!tmp_solution.is_empty())
       {
+        auto now_tmp = std::chrono::steady_clock::now();
         double new_cost = tmp_solution.get_cost();
         std::cout << "old cost: " << old_cost << std::endl;
         std::cout << "new cost: " << new_cost << std::endl;
         if (new_cost < old_cost)
         {
-          std::cout << "Refined returns a better solution" << std::endl;
-          auto now_tmp = std::chrono::steady_clock::now();
+          std::cout << "Refined returns a better solution, check for collision violations" << std::endl;
           size_t i = 0;
+          size_t j = -1;
+          bool collision_found = false;
+          // update the solution and check for collision
           for (auto &traj : tmp_solution.trajectories)
           {
+            j = refined_traj_collides_with(solution.trajectories, traj, ids_tmp, robots[0], robot_shape, box_size, radius);
+            if (j != -1) // -1 means no collision
+            {
+              ids_tmp = {static_cast<int>(i), static_cast<int>(j)};
+              set_ids_tmp = false;
+              collision_found = true;
+              std::cout << "Found Collision after LNS" << std::endl;
+              break;
+            }
             solution.trajectories[ids_tmp[i]] = traj;
             i++;
           }
+          if (collision_found)
+            continue;
           duration ref_time = now_tmp - start_time;
           cost = solution.get_cost();
           stats << "  - t: " << ref_time.count() << "\n";
           stats << "    cost: " << cost * 0.1 << "\n";
           stats.flush();
-          solution.to_yaml_format(outputFile.c_str()); // save just in case
-          // std::string filename_id =
-          // "../results/traj_db_" + std::to_string(k) + ".yaml";
-          // solution.to_yaml_format(filename_id.c_str()); // save just in case
-          // k++;
+          solution.to_yaml_format(outputFile.c_str());
         }
       }
     }

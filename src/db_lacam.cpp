@@ -5,12 +5,6 @@
 #include "db_pibt.hpp"
 #include "est_planner.hpp"
 
-bool LaCAM::ANYTIME = false;
-float LaCAM::RANDOM_INSERT_PROB1 = 4 * 0.001; // 4 within 1000 runs
-float LaCAM::RANDOM_INSERT_PROB2 = 4 * 0.001; // 4 within 1000 runs
-std::mt19937 MT(std::random_device{}());
-std::uniform_real_distribution<double> rrd(0.0, 1.0);
-
 LNode::LNode() : who(), where(), where_state(), where_dbN(), depth(0) {}
 
 LNode::LNode(LNode *parent, int i, dynobench::Trajectory v, Eigen::VectorXd v_s, std::shared_ptr<AStarNode> v_dbN)
@@ -129,20 +123,6 @@ MultiRobotTrajectory LaCAM::solve()
     {
       return solution;
     }
-    if (H_goal != nullptr)
-    {
-      auto r = rrd(MT);
-      if (r < RANDOM_INSERT_PROB1)
-      {
-        std::cout << "Random Insert" << std::endl;
-        OPEN.push_front(H_init);
-      }
-      else if (r < RANDOM_INSERT_PROB2)
-      {
-        auto H = OPEN[get_random_int(MT, 0, OPEN.size() - 1)];
-        OPEN.push_front(H);
-      }
-    }
     // do not pop here!
     auto H = OPEN.front(); // high-level node
     invalid_node = false;
@@ -156,9 +136,7 @@ MultiRobotTrajectory LaCAM::solve()
       {
         H_goal = H;
         solver_info(2, "found solution!");
-        if (!ANYTIME)
-          break;
-        continue;
+        break;
       }
     // extract constraints
     if (H->search_tree.empty())
@@ -219,30 +197,21 @@ MultiRobotTrajectory LaCAM::solve()
     if (!res)
       continue;
     H->M_to = M_to;
-    auto iter = EXPLORED.find(Q_to);
-    if (iter == EXPLORED.end())
+    if (EXPLORED.find(Q_to) != EXPLORED.end())
     {
-      // new one -> insert
+      std::cout << "Config is already explored, reinserting the node!" << std::endl;
+      OPEN.push_front(H);
+      continue;
+    }
+    // always add the node
+    if (EXPLORED.find(Q_to) == EXPLORED.end())
+    {
       order.clear();
       order = get_sorted_order(robots, Q_to, problem.goals);
       h_id++;
       auto H_new = new HNode(h_id, Q_to, dbN_to, order, H);
       OPEN.push_front(H_new);
       EXPLORED[H_new->Q] = H_new;
-    }
-    else
-    {
-      // known configuration
-      std::cout << "Config is already explored!" << std::endl;
-      if (rrd(MT) >= RANDOM_INSERT_PROB1)
-      {
-        OPEN.push_front(iter->second); // usual
-      }
-      else
-      {
-        solver_info(3, "random restart");
-        OPEN.push_front(H_init); // sometimes
-      }
     }
   }
   if (OPEN.empty())
@@ -849,7 +818,7 @@ bool LaCAM::is_close_config(HNode *S, std::vector<Eigen::VectorXd> Q2, double th
   int cnt = 0;
   for (size_t i = 0; i < Q1.size(); i++)
   {
-    if (robots[0]->distance(Q1.at(i), Q2.at(i)) <= threshold && S->dbN.at(i)->gScore / robots[0]->ref_dt >= max_T)
+    if (robots[0]->distance(Q1.at(i), Q2.at(i)) <= threshold)
     {
       std::cout << "close to final: " << robots[0]->distance(Q1.at(i), Q2.at(i)) << std::endl;
       cnt++;
