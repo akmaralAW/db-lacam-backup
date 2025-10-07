@@ -137,7 +137,7 @@ int main(int argc, char *argv[])
   }
   else if (problem.robotTypes[0] == "car1_v0")
   {
-    motionsFile = "../new_format_motions/car1_v0/car1_v0.msgpack";
+    motionsFile = "../new_format_motions/car1_v0/car1_v0.bin.im.bin.sp.bin";
   }
   else if (problem.robotTypes[0] == "integrator2_3d_v0")
   {

@@ -268,7 +268,7 @@ bool db_PIBT::has_inter_robot_collision(dynobench::Trajectory robot_traj, size_t
       time_planner.time_collisions += timed_fun_void([&]
                                                      {
       update_obj(robot_id, ego_traj[s]);                                            
-      if(robots[0]->name == "car_with_trailer")
+      if(robots[0]->name == "car_with_trailers")
         checkCarTrailerCollisions(robot_id, other_robot_id, request, result);
       else 
         fcl::collide(robot_objs[robot_id], robot_objs[other_robot_id], request, result); });
@@ -292,14 +292,14 @@ bool db_PIBT::has_inter_robot_collision(dynobench::Trajectory robot_traj, size_t
       update_obj(other_robot_id, other_traj[s], dynamic_obs);
       if (dynamic_obs)
       {
-        if (robots[0]->name == "car_with_trailer")
+        if (robots[0]->name == "car_with_trailers")
           checkCarTrailerCollisions(robot_id, other_robot_id, request, result, dynamic_obs);
         else
           fcl::collide(robot_objs[robot_id], dyn_objs[other_robot_id], request, result);
       }
       else
       {
-        if (robots[0]->name == "car_with_trailer")
+        if (robots[0]->name == "car_with_trailers")
           checkCarTrailerCollisions(robot_id, other_robot_id, request, result, /*dyn_obs*/ false);
         else
           fcl::collide(robot_objs[robot_id], robot_objs[other_robot_id], request, result);
