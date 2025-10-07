@@ -49,6 +49,11 @@ struct db_PIBT
     {
       auto robot_obj = new fcl::CollisionObject(robot->collision_geometries.at(0)); // homogeneous case
       robot_objs.push_back(robot_obj);
+      if (robot->name == "car_with_trailers")
+      {
+        auto trailer_obj = new fcl::CollisionObject(robot->collision_geometries.at(1));
+        robot_objs.push_back(trailer_obj);
+      }
     }
     if (!dyn_obstacles.is_empty())
     {
@@ -97,6 +102,11 @@ struct db_PIBT
 
   bool is_motion_valid_env_collision(size_t robot_id,
                                      dynobench::Trajectory &traj);
+  void checkCarTrailerCollisions(
+      int id_1, int id_2,
+      const fcl::CollisionRequestd &request,
+      fcl::CollisionResultd &result_out,
+      bool dynamic_obstacles);
 
   bool is_motion_valid_dyn_obstacles(size_t robot_id, int start_index,
                                      dynobench::Trajectory &traj);
