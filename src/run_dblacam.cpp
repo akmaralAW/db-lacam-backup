@@ -93,7 +93,7 @@ int main(int argc, char *argv[])
   }
   auto start_time = std::chrono::steady_clock::now();
   YAML::Node cfg = YAML::LoadFile(cfgFile);
-  // cfg = cfg["db-lacam"]["default"];
+  cfg = cfg["db-lacam"]["default"];
   // setup dblacam options
   Planner_options planner_options;
   planner_options.delta = cfg["delta_0"].as<float>();
@@ -252,7 +252,6 @@ int main(int argc, char *argv[])
   duration first_run_time = end_time - start_time;
   std::cout << "Time taken (total): " << first_run_time.count() * 1000 << " ms" << std::endl;
   double cost = solution.get_cost();
-  time_planner.print();
   solution.to_yaml_format(outputFile.c_str()); // save just in case
   // save stats
   stats << "stats: " << "\n";
@@ -260,6 +259,12 @@ int main(int argc, char *argv[])
   stats << "    cost: " << cost * 0.1 << "\n";
   stats.flush();
 
+  // save time statistics
+  time_planner.print();
+  fs::path output_path(outputFile);
+  std::string output_folder = output_path.parent_path().string();
+  std::string time_stats_file = output_folder + "/time_search.yaml";
+  time_planner.writeYAML(time_stats_file);
   if (first_run_time.count() * 1000 < timelimit && planner_options.refine_solution)
   {
     std::random_device rd;

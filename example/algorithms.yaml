@@ -160,7 +160,7 @@ db-lacam:
     cluster_distance: 1.0
     cluster_n: 1
     cluster_shuffle: false
-    refine_solution: True
+    refine_solution: false
     merged_aabb: false
   '*_integrator':
     delta_0: 0.5
@@ -241,11 +241,12 @@ db-lacam:
     cluster_n: 1
   '*circle4_car':
     delta_0: 0.9
-    goal_delta: 0.9
+    goal_delta: 1.0
     num_primitives_0: 400 
-    heuristic1_delta: 0.9
+    heuristic1_delta: 0.75
     heuristic1_num_primitives_0: 400 
     cluster_range: 0.1
+    cluster_distance: 0.5
     cluster_n: 1
   '*gen_p10_n8_1_unicycle':
     cluster_range: 0.02
