@@ -90,6 +90,15 @@ bool db_PIBT::funcPIBT(size_t robot_id,
                        bool pi)
 {
   std::cout << "Calling dbPIBT for robot " << robot_id << ", PI: " << pi << std::endl;
+  std::cout << "robot " << robot_id << " start: " << Q_from[robot_id].format(dynobench::FMT) << std::endl;
+  // DEBUG
+  // for (size_t k = 0; k < robot_data_rolled[robot_id].trajectories.size(); k++)
+  // {
+  //   dynobench::Trajectory traj = robot_data_rolled[robot_id].trajectories[k];
+  //   Eigen::VectorXd next_state = traj.states.back();
+  //   std::cout << "last state of the traj: " << next_state.format(dynobench::FMT) << std::endl;
+  //   std::cout << "h-value: " << robot_data_rolled[robot_id].last_state_h[k] << std::endl;
+  // }
   Eigen::VectorXd now_state = Q_from[robot_id];
   // if the robot reaches the goal and no request to move, then stay in place
   if (!pi && dbN_from[robot_id]->reaches_goal)
@@ -110,7 +119,6 @@ bool db_PIBT::funcPIBT(size_t robot_id,
   }
   RobotData robot_data = robot_data_rolled[robot_id];
   bool success;
-  std::cout << "robot " << robot_id << " start: " << now_state.format(dynobench::FMT) << std::endl;
   for (size_t i = 0; i < robot_data.trajectories.size(); i++)
   {
     std::cout << "robot " << robot_id << " motion " << i << std::endl;
@@ -185,21 +193,22 @@ bool db_PIBT::funcPIBT(size_t robot_id,
 void db_PIBT::update_obj(size_t id, const Eigen::VectorXd state, bool dynamic_obstacles = false)
 {
   std::vector<fcl::Transform3d> tmp_ts(1);
+  size_t obj_id = id;
   if (robots[0]->name == "car_with_trailers")
   {
     tmp_ts.resize(2);
-    id = id * 2; // because of trailer
+    obj_id = obj_id * 2; // because of trailer
   }
   if (dynamic_obstacles)
   {
     dyn_robots[id]->transformation_collision_geometries(state, tmp_ts);
     for (size_t i = 0; i < tmp_ts.size(); i++)
     {
-      id = id + i;
+      obj_id = obj_id + i;
       fcl::Transform3d &tf = tmp_ts[i];
-      dyn_objs[id]->setTranslation(tf.translation());
-      dyn_objs[id]->setRotation(tf.rotation());
-      dyn_objs[id]->computeAABB();
+      dyn_objs[obj_id]->setTranslation(tf.translation());
+      dyn_objs[obj_id]->setRotation(tf.rotation());
+      dyn_objs[obj_id]->computeAABB();
     }
   }
   else
@@ -207,11 +216,11 @@ void db_PIBT::update_obj(size_t id, const Eigen::VectorXd state, bool dynamic_ob
     robots[id]->transformation_collision_geometries(state, tmp_ts);
     for (size_t i = 0; i < tmp_ts.size(); i++)
     {
-      id = id + i;
+      obj_id = obj_id + i;
       fcl::Transform3d &tf = tmp_ts[i];
-      robot_objs[id]->setTranslation(tf.translation());
-      robot_objs[id]->setRotation(tf.rotation());
-      robot_objs[id]->computeAABB();
+      robot_objs[obj_id]->setTranslation(tf.translation());
+      robot_objs[obj_id]->setRotation(tf.rotation());
+      robot_objs[obj_id]->computeAABB();
     }
   }
 };

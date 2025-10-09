@@ -55,6 +55,7 @@ struct db_PIBT
         robot_objs.push_back(trailer_obj);
       }
     }
+    // dynamic obstacles 
     if (!dyn_obstacles.is_empty())
     {
       for (size_t i = 0; i < dyn_obstacles.trajectories.size(); ++i)
@@ -65,6 +66,11 @@ struct db_PIBT
       {
         auto robot_obj = new fcl::CollisionObject(robot->collision_geometries.at(0)); // homogeneous case
         dyn_objs.push_back(robot_obj);
+        if (robot->name == "car_with_trailers")
+        {
+          auto trailer_obj = new fcl::CollisionObject(robot->collision_geometries.at(1));
+          dyn_objs.push_back(trailer_obj);
+        }
       }
     }
   }

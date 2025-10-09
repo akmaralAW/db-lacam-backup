@@ -239,6 +239,14 @@ db-lacam:
     goal_delta: 0.5
     cluster_range: 0.1
     cluster_n: 1
+  '*circle4_car':
+    delta_0: 0.9
+    goal_delta: 0.9
+    num_primitives_0: 400 
+    heuristic1_delta: 0.9
+    heuristic1_num_primitives_0: 400 
+    cluster_range: 0.1
+    cluster_n: 1
   '*gen_p10_n8_1_unicycle':
     cluster_range: 0.02
     cluster_distance: 0.5

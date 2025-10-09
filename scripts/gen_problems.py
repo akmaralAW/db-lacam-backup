@@ -12,17 +12,23 @@ def gen_env(min, max, N, filename):
     r["robots"] = []
 
     while len(r["robots"]) < N:
-        type = "unicycle1_v0"
+        type = "car1_v0" # unicycle1_v0
 
         for _ in range(100):  # try up to 100 times to place robot
-            start = np.random.uniform(
-                [min[0] + 0.5, min[1] + 0.5, -np.pi],
-                [max[0] - 0.5, max[1] - 0.5, np.pi]
-            )
-            goal = np.random.uniform(
-                [min[0] + 0.5, min[1] + 0.5, -np.pi],
-                [max[0] - 0.5, max[1] - 0.5, np.pi]
-            )
+            if type == "car1_v0":
+                start = np.random.uniform([min[0]+0.5, min[1]+0.5, -np.pi, -0.4], [max[0]-0.5, max[1]-0.5, np.pi, 0.4])
+                goal = np.random.uniform([min[0]+0.5, min[1]+0.5, -np.pi, -0.4], [max[0]-0.5, max[1]-0.5, np.pi, 0.4])
+                start[3] = start[2] + start[3]
+                goal[3] = goal[2] + goal[3]
+            if type == "unicycle1_v0":
+                start = np.random.uniform(
+                    [min[0] + 0.5, min[1] + 0.5, -np.pi],
+                    [max[0] - 0.5, max[1] - 0.5, np.pi]
+                )
+                goal = np.random.uniform(
+                    [min[0] + 0.5, min[1] + 0.5, -np.pi],
+                    [max[0] - 0.5, max[1] - 0.5, np.pi]
+                )
 
             # require that goal is not too close to start
             if np.linalg.norm(start[:2] - goal[:2]) < 2:
@@ -43,12 +49,13 @@ def gen_env(min, max, N, filename):
 
 def main():
     min = np.array([0,0])
-    max = np.array([20,20])
+    max = np.array([5,5])
     K = 1   # number of instances
-    N = 10  # number of robots
+    N = 2  # number of robots
 
     for k in range(K):
-        filename = f"../example/test_n{N}_{k}_unicycle.yaml"
+        # filename = f"../example/test_n{N}_{k}_unicycle.yaml"
+        filename = f"../example/test_n{N}_{k}_trailer.yaml"
         gen_env(min, max, N, filename)
 
 

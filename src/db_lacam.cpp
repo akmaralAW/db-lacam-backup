@@ -76,7 +76,7 @@ LaCAM::LaCAM(const dynobench::Problem _problem,
   {
     heuristics[i] = nigh_factory2<std::shared_ptr<AStarNode>>(problem.robotTypes[i], robots[i]);
     auto h_fun = std::make_shared<HeuRoadmapBwdNearestR<std::shared_ptr<AStarNode>, AStarNode>>(
-        robots[i], heuristics[i], problem.goals[i], /*use_nn*/ true);
+        robots[i], heuristics[i], problem.goals[i], /*threshold*/ 0.25);
 
     h_funs.push_back(h_fun);
   }
@@ -417,7 +417,6 @@ void LaCAM::get_applicable_trajs_precise_no_clustering(std::shared_ptr<AStarNode
 // exhaustive, does check all motions for collision, clustering
 void LaCAM::get_applicable_trajs_precise_exhaustive(std::shared_ptr<AStarNode> db_node, RobotData &robot_data, size_t robot_id, bool livelock = false)
 {
-  // std::cout << "robot " << robot_id << " get applicable trajs" << std::endl;
   // clear
   tmp_lazy_trajs.clear();
   tmp_traj_wrappers.clear();
@@ -438,7 +437,7 @@ void LaCAM::get_applicable_trajs_precise_exhaustive(std::shared_ptr<AStarNode> d
                       &num_valid_states);
     if (num_valid_states < 1)
     {
-      // std::cout << "num_valid_states failed" << std::endl;
+      std::cout << "num_valid_states failed" << std::endl;
       continue;
     }
     if (num_valid_states < lazy_traj.motion->traj.states.size())
@@ -466,7 +465,7 @@ void LaCAM::get_applicable_trajs_precise_exhaustive(std::shared_ptr<AStarNode> d
                                                                               &num_valid_states); });
     if (num_valid_states && num_valid_states < xs.size())
     {
-      // std::cout << "rollout, state violations" << std::endl;
+      std::cout << "rollout, state violations" << std::endl;
       continue;
     }
     dynobench::Trajectory traj;
@@ -489,11 +488,8 @@ void LaCAM::get_applicable_trajs_precise_exhaustive(std::shared_ptr<AStarNode> d
                                       fcl::DefaultCollisionFunction<double>); });
     if (collision_data.result.isCollision())
       continue;
-    tmp_data.trajectories.push_back(traj);
-    tmp_data.last_state_g.push_back(traj_wrap.last_state_g);
-    // m_time_planner.time_hfun += timed_fun_void([&]
-    //                                            { last_state_h = h_funs[robot_id]->h(traj.goal); });
-    last_state_h = h_funs[robot_id]->h(traj.goal);
+    m_time_planner.time_hfun += timed_fun_void([&]
+                                               { last_state_h = h_funs[robot_id]->h(traj.goal); });
     if (last_state_h == -1.0)
     {
       est(traj.goal, problem, planner_options, robots[robot_id], robot_id, last_state_h,
@@ -503,6 +499,8 @@ void LaCAM::get_applicable_trajs_precise_exhaustive(std::shared_ptr<AStarNode> d
         continue;
       }
     }
+    tmp_data.trajectories.push_back(traj);
+    tmp_data.last_state_g.push_back(traj_wrap.last_state_g);
     tmp_data.last_state_h.push_back(last_state_h);
     if (last_state_h < min_h)
       min_h = last_state_h;
@@ -767,6 +765,8 @@ RobotData LaCAM::GetTopNPerClusterByH(const RobotData &input, double range, doub
 {
   if (input.trajectories.empty())
     return {};
+  assert(input.last_state_h.size() == input.trajectories.size());
+  assert(input.last_state_g.size() == input.trajectories.size());
 
   double threshold = range * (max_h - min_h);
   // Combine into a sortable struct
