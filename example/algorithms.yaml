@@ -248,14 +248,14 @@ db-lacam:
     cluster_range: 0.1
     cluster_distance: 0.5
     cluster_n: 1
-  '*swap4_demo': # car with trailer
+  '*swap4_trailer_demo': # car with trailer
     delta_0: 0.75
     goal_delta: 0.9
     num_primitives_0: 400 
     heuristic1_delta: 0.9
     heuristic1_num_primitives_0: 300 
     cluster_range: 0.05
-    cluster_distance: 0.5
+    cluster_distance: 1.0
     cluster_n: 1
   '*gen_p10_n8_1_unicycle':
     cluster_range: 0.02
