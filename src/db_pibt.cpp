@@ -193,22 +193,21 @@ bool db_PIBT::funcPIBT(size_t robot_id,
 void db_PIBT::update_obj(size_t id, const Eigen::VectorXd state, bool dynamic_obstacles = false)
 {
   std::vector<fcl::Transform3d> tmp_ts(1);
-  size_t obj_id = id;
+  size_t obj_id;
   if (robots[0]->name == "car_with_trailers")
   {
     tmp_ts.resize(2);
-    obj_id = obj_id * 2; // because of trailer
+    obj_id = id * 2; // because of trailer
   }
   if (dynamic_obstacles)
   {
     dyn_robots[id]->transformation_collision_geometries(state, tmp_ts);
     for (size_t i = 0; i < tmp_ts.size(); i++)
     {
-      obj_id = obj_id + i;
       fcl::Transform3d &tf = tmp_ts[i];
-      dyn_objs[obj_id]->setTranslation(tf.translation());
-      dyn_objs[obj_id]->setRotation(tf.rotation());
-      dyn_objs[obj_id]->computeAABB();
+      dyn_objs[obj_id + i]->setTranslation(tf.translation());
+      dyn_objs[obj_id + i]->setRotation(tf.rotation());
+      dyn_objs[obj_id + i]->computeAABB();
     }
   }
   else
@@ -216,11 +215,10 @@ void db_PIBT::update_obj(size_t id, const Eigen::VectorXd state, bool dynamic_ob
     robots[id]->transformation_collision_geometries(state, tmp_ts);
     for (size_t i = 0; i < tmp_ts.size(); i++)
     {
-      obj_id = obj_id + i;
       fcl::Transform3d &tf = tmp_ts[i];
-      robot_objs[obj_id]->setTranslation(tf.translation());
-      robot_objs[obj_id]->setRotation(tf.rotation());
-      robot_objs[obj_id]->computeAABB();
+      robot_objs[obj_id + i]->setTranslation(tf.translation());
+      robot_objs[obj_id + i]->setRotation(tf.rotation());
+      robot_objs[obj_id + i]->computeAABB();
     }
   }
 };
@@ -254,6 +252,7 @@ void db_PIBT::checkCarTrailerCollisions(
       if (result_tmp.isCollision())
       {
         result_out = result_tmp;
+        std::cout << "checkCarTrailer collision" << std::endl;
         return;
       }
     }
@@ -261,61 +260,65 @@ void db_PIBT::checkCarTrailerCollisions(
 }
 
 // pair-wise collision checking for traj-to-traj, assumes equal length motions
-bool db_PIBT::has_inter_robot_collision(dynobench::Trajectory robot_traj, size_t robot_id, dynobench::Trajectory other_robot_traj, size_t other_robot_id, bool lazy_check = false, bool dynamic_obs = false)
+bool db_PIBT::has_inter_robot_collision(dynobench::Trajectory robot_traj, size_t robot_id,
+                                        dynobench::Trajectory other_robot_traj, size_t other_robot_id,
+                                        bool lazy_check = false, bool dynamic_obs = false)
 {
   const auto &ego_traj = robot_traj.states;
   const auto &other_traj = other_robot_traj.states;
   fcl::CollisionRequestd request;
   fcl::CollisionResultd result;
+  size_t N = std::min(ego_traj.size(), other_traj.size());
   // check only the first state of the other robot traj. Not for dynamic obstacles
   if (lazy_check)
   {
-    update_obj(other_robot_id, other_traj.front());
+    // Update all states of ego, but only first state of other robot
+    update_obj(other_robot_id, other_traj.front(), dynamic_obs);
     for (size_t s = 0; s < ego_traj.size(); ++s)
     {
       result.clear();
       time_planner.time_collisions += timed_fun_void([&]
                                                      {
-      update_obj(robot_id, ego_traj[s]);                                            
-      if(robots[0]->name == "car_with_trailers")
-        checkCarTrailerCollisions(robot_id, other_robot_id, request, result);
-      else 
-        fcl::collide(robot_objs[robot_id], robot_objs[other_robot_id], request, result); });
+        update_obj(robot_id, ego_traj[s], false);
+
+        if (robots[0]->name == "car_with_trailers")
+            checkCarTrailerCollisions(robot_id, other_robot_id, request, result, dynamic_obs);
+        else
+            fcl::collide(robot_objs[robot_id], dynamic_obs ? dyn_objs[other_robot_id] : robot_objs[other_robot_id], request, result); });
+
       if (result.isCollision())
       {
-        std::cout << "collision between robots, skip the motion!" << std::endl;
-        return true; // collision detected
+        std::cout << "Collision detected between robots, skipping motion!" << std::endl;
+        return true;
       }
     }
   }
   else
   {
-    // state-by-state check
-    size_t N = std::min(ego_traj.size(), other_traj.size());
+    // Full synchronized state-by-state check
     assert(ego_traj.size() == other_traj.size());
     for (size_t s = 0; s < N; ++s)
     {
       result.clear();
-
+      // Update transforms for this step
       update_obj(robot_id, ego_traj[s], false);
       update_obj(other_robot_id, other_traj[s], dynamic_obs);
-      if (dynamic_obs)
-      {
+
+      time_planner.time_collisions += timed_fun_void([&]
+                                                     {
         if (robots[0]->name == "car_with_trailers")
-          checkCarTrailerCollisions(robot_id, other_robot_id, request, result, dynamic_obs);
+            checkCarTrailerCollisions(robot_id, other_robot_id, request, result, dynamic_obs);
         else
-          fcl::collide(robot_objs[robot_id], dyn_objs[other_robot_id], request, result);
-      }
-      else
-      {
-        if (robots[0]->name == "car_with_trailers")
-          checkCarTrailerCollisions(robot_id, other_robot_id, request, result, /*dyn_obs*/ false);
-        else
-          fcl::collide(robot_objs[robot_id], robot_objs[other_robot_id], request, result);
-      }
+            fcl::collide(
+                robot_objs[robot_id],
+                dynamic_obs ? dyn_objs[other_robot_id] : robot_objs[other_robot_id],
+                request,
+                result
+            ); });
+
       if (result.isCollision())
       {
-        std::cout << "collision between robots (synchronized mode), skip!" << std::endl;
+        std::cout << "Collision detected between robots at step " << s << ", skipping motion!" << std::endl;
         return true;
       }
     }
