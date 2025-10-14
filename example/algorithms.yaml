@@ -248,7 +248,7 @@ db-lacam:
     cluster_range: 0.1
     cluster_distance: 0.5
     cluster_n: 1
-  '*swap4_trailer_demo': # car with trailer
+  '*_trailer': 
     delta_0: 0.5
     goal_delta: 0.9
     num_primitives_0: 500 

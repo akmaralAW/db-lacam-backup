@@ -1,0 +1,24 @@
+environment:
+  max: [2, 2.5]
+  min: [-2, -2.5]
+  obstacles:
+    - center: [1.5, 0]
+      size: [1.5, 0.1]
+      type: box
+    - center: [-1.5, 0]
+      size: [1.5, 0.1]
+      type: box
+robots:
+  - type: car1_v0 
+    start: [-1.5,-2,1.57,1.57] 
+    goal: [-0.5,1.5,1.57,1.57] 
+  - type: car1_v0 
+    start: [-0.5,-2,1.57,1.57]
+    goal: [-1.5,1.5,1.57,1.57]
+  - type: car1_v0
+    start: [0.5,-2,1.57,1.57]
+    goal: [1.5,1.5,1.57,1.57]
+  - type: car1_v0
+    start: [1.5,-2,1.57,1.57]
+    goal: [0.5,1.5,1.57,1.57]
+ 
