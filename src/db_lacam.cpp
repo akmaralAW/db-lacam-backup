@@ -511,10 +511,10 @@ void LaCAM::get_applicable_trajs_precise_exhaustive(std::shared_ptr<AStarNode> d
   }
   if (livelock)
   {
-    robot_data = GetTopNPerClusterByRelativeDistance(tmp_data, 1, /*threshold*/ planner_options.cluster_distance);
+    robot_data = GetTopNPerClusterByRelativeDistance(tmp_data, 1, /*threshold*/ planner_options.cluster_distance, /*stochsatic*/ true);
   }
   else
-    robot_data = GetTopNPerClusterByH(tmp_data, /*range*/ planner_options.cluster_range, min_h, max_h, planner_options.cluster_n, /*shuffle*/ planner_options.cluster_shuffle);
+    robot_data = GetTopNPerClusterByH(tmp_data, /*range*/ planner_options.cluster_range, min_h, max_h, planner_options.cluster_n, /*shuffle*/ planner_options.cluster_shuffle, /*stochastic*/ true);
 }
 // OPTION 3: sort actions based on epsilon
 void LaCAM::get_applicable_trajs_precise_sort_actions(std::shared_ptr<AStarNode> db_node, RobotData &robot_data, size_t robot_id)
@@ -605,7 +605,15 @@ bool LaCAM::check_and_add(const double h_value)
   h_values.push_back(h_value);
   return true;
 }
-RobotData LaCAM::GetFilteredUniqueTopByH(const RobotData &input, double min_distance, size_t robot_id)
+
+// 1. cluster based on state distance
+// 2. sorted based on h afterwards
+// 3. inner-out style re-arranging, where the middle element is the best.
+RobotData LaCAM::GetTopNPerClusterByRelativeDistance(
+    const RobotData &input,
+    size_t N,
+    double threshold,
+    bool stochastic)
 {
   if (input.trajectories.empty())
     return {};
@@ -618,56 +626,142 @@ RobotData LaCAM::GetFilteredUniqueTopByH(const RobotData &input, double min_dist
     dynobench::Trajectory traj;
   };
 
+  // 1) Build data
   std::vector<IndexedData> data;
+  data.reserve(input.trajectories.size());
   for (size_t i = 0; i < input.trajectories.size(); ++i)
   {
     data.push_back({i, input.last_state_h[i], input.last_state_g[i], input.trajectories[i]});
   }
 
-  // Sort by h (lowest first)
-  std::sort(data.begin(), data.end(), [](const IndexedData &a, const IndexedData &b)
-            {
-              if (a.h != b.h)
-                return a.h < b.h;
-              return a.g < b.g; });
+  // 2) Find reference (min h)
+  auto ref_it = std::min_element(data.begin(), data.end(), [](const IndexedData &a, const IndexedData &b)
+                                 { return a.h < b.h; });
+  const auto &reference = *ref_it;
+
+  // 3) Compute distances to reference
+  struct WithDistance
+  {
+    IndexedData d;
+    double distance;
+  };
+
+  std::vector<WithDistance> with_dist;
+  with_dist.reserve(data.size());
+  for (auto &d : data)
+  {
+    double dist_val = robots[0]->distance(reference.traj.states.back(), d.traj.states.back());
+    with_dist.push_back({d, dist_val});
+  }
+
+  // 4) Cluster by threshold (bins)
+  std::map<int, std::vector<IndexedData>> clusters;
+  for (auto &wd : with_dist)
+  {
+    int bin = static_cast<int>(wd.distance / threshold);
+    clusters[bin].push_back(wd.d);
+  }
 
   RobotData result;
+  if (clusters.empty())
+    return result;
 
-  for (const auto &d : data)
+  // RNG once
+  std::random_device rd;
+  std::mt19937 gen(rd());
+
+  // For each cluster: select (deterministic top-N by h desc OR stochastic weighted)
+  for (auto &[bin, cluster] : clusters)
   {
-    const auto &new_final_state = d.traj.states.back();
+    if (cluster.empty())
+      continue;
 
-    bool too_close = false;
-    for (const auto &existing_traj : result.trajectories)
+    // Sort cluster by h descending (highest h first). tie-break by g ascending (smaller g preferred).
+    std::sort(cluster.begin(), cluster.end(), [](const IndexedData &a, const IndexedData &b)
+              {
+                if (a.h != b.h)
+                  return a.h > b.h; // NOTE: descending, so highest h first
+                return a.g < b.g;   // tie-breaker (lower g preferred)
+              });
+
+    size_t take = std::min(N, cluster.size());
+    std::vector<IndexedData> selected;
+    selected.reserve(take);
+
+    if (!stochastic)
     {
-      const auto &existing_final_state = existing_traj.states.back(); // (new_final_state - existing_final_state).norm() < min_distance
-      if (robots[robot_id]->distance(new_final_state, existing_final_state) < min_distance)
+      // deterministic: take the top `take` elements from the sorted cluster
+      for (size_t i = 0; i < take; ++i)
+        selected.push_back(cluster[i]);
+    }
+    else
+    {
+      // stochastic: weights proportional to exp(alpha * (h - min_h_in_cluster))
+      double min_h = std::min_element(cluster.begin(), cluster.end(), [](const IndexedData &a, const IndexedData &b)
+                                      { return a.h < b.h; })
+                         ->h;
+
+      double alpha = 2.0; // tune bias strength (larger => stronger bias toward large h)
+      std::vector<double> weights;
+      weights.reserve(cluster.size());
+      for (auto &c : cluster)
+        weights.push_back(std::exp(alpha * (c.h - min_h)));
+
+      std::discrete_distribution<> dist(weights.begin(), weights.end());
+      std::vector<bool> used(cluster.size(), false);
+
+      while (selected.size() < take)
       {
-        too_close = true;
-        break;
+        size_t idx = dist(gen);
+        if (!used[idx])
+        {
+          used[idx] = true;
+          selected.push_back(cluster[idx]);
+        }
       }
     }
 
-    if (!too_close)
+    // inside-out rearrangement around the middle (keeps center candidates first)
+    std::vector<IndexedData> reordered;
+    reordered.reserve(selected.size());
+    if (!selected.empty())
     {
-      result.trajectories.push_back(d.traj);
-      result.last_state_h.push_back(d.h);
-      result.last_state_g.push_back(d.g);
+      int mid = static_cast<int>(selected.size()) / 2;
+      reordered.push_back(selected[mid]);
+      for (int offset = 1; offset <= mid; ++offset)
+      {
+        if (mid - offset >= 0)
+          reordered.push_back(selected[mid - offset]);
+        if (mid + offset < static_cast<int>(selected.size()))
+          reordered.push_back(selected[mid + offset]);
+      }
+    }
+
+    // append to result
+    for (const auto &r : reordered)
+    {
+      result.trajectories.push_back(r.traj);
+      result.last_state_h.push_back(r.h);
+      result.last_state_g.push_back(r.g);
     }
   }
 
   return result;
 }
-// 1. cluster based on state distance
-// 2. sorted based on h afterwards
-// 3. inner-out style re-arranging, where the middle element is the best.
-RobotData LaCAM::GetTopNPerClusterByRelativeDistance(
+
+RobotData LaCAM::GetTopNPerClusterByH(
     const RobotData &input,
+    double range,
+    double min_h,
+    double max_h,
     size_t N,
-    double threshold)
+    bool shuffle = false,
+    bool stochastic = false)
 {
   if (input.trajectories.empty())
     return {};
+
+  double threshold = range * (max_h - min_h);
 
   struct IndexedData
   {
@@ -684,156 +778,95 @@ RobotData LaCAM::GetTopNPerClusterByRelativeDistance(
     data.push_back({i, input.last_state_h[i], input.last_state_g[i], input.trajectories[i]});
   }
 
-  // ---- 1) Pick one reference trajectory
-  // 1) randomly
-  // std::random_device rd;
-  // std::mt19937 gen(rd());
-  // std::uniform_int_distribution<size_t> dist(0, data.size() - 1);
-  // size_t ref_idx = dist(gen);
-  // const auto &reference = data[ref_idx];
-
-  // 2) min hScore
-  auto ref_it = std::min_element(data.begin(), data.end(), [](const IndexedData &a, const IndexedData &b)
-                                 { return a.h < b.h; });
-  const auto &reference = *ref_it;
-
-  // ---- 2) Compute distances to reference
-  struct WithDistance
-  {
-    IndexedData d;
-    double distance;
-  };
-
-  std::vector<WithDistance> with_dist;
-  with_dist.reserve(data.size());
-  for (auto &d : data)
-  {
-    double dist_val = robots[0]->distance(reference.traj.states.back(), d.traj.states.back());
-    with_dist.push_back({d, dist_val});
-  }
-
-  // ---- 3) Cluster based on threshold
-  // Example: binning into multiples of threshold
-  std::map<int, std::vector<IndexedData>> clusters;
-  for (auto &wd : with_dist)
-  {
-    int bin = static_cast<int>(wd.distance / threshold);
-    clusters[bin].push_back(wd.d);
-  }
-
-  RobotData result;
-
-  // ---- 4) Process each cluster
-  for (auto &[bin, cluster] : clusters)
-  {
-    // sort by h
-    std::sort(cluster.begin(), cluster.end(), [](const IndexedData &a, const IndexedData &b)
-              {
-                if (a.h != b.h)
-                  return a.h < b.h;
-                return a.g < b.g; });
-
-    // top-N
-    size_t take = std::min(N, cluster.size());
-    std::vector<IndexedData> selected(cluster.begin(), cluster.begin() + take);
-
-    // inside-out rearrangement
-    std::vector<IndexedData> reordered;
-    reordered.reserve(selected.size());
-
-    int mid = selected.size() / 2;
-    reordered.push_back(selected[mid]);
-    for (int offset = 1; offset <= mid; ++offset)
-    {
-      if (mid - offset >= 0)
-        reordered.push_back(selected[mid - offset]);
-      if (mid + offset < (int)selected.size())
-        reordered.push_back(selected[mid + offset]);
-    }
-
-    // append
-    for (const auto &r : reordered)
-    {
-      result.trajectories.push_back(r.traj);
-      result.last_state_h.push_back(r.h);
-      result.last_state_g.push_back(r.g);
-    }
-  }
-
-  return result;
-}
-
-RobotData LaCAM::GetTopNPerClusterByH(const RobotData &input, double range, double min_h, double max_h, size_t N, bool shuffle = false)
-{
-  if (input.trajectories.empty())
-    return {};
-
-  double threshold = range * (max_h - min_h);
-  // Combine into a sortable struct
-  struct IndexedData
-  {
-    size_t index;
-    double h;
-    double g;
-    dynobench::Trajectory traj;
-  };
-
-  std::vector<IndexedData> data;
-  for (size_t i = 0; i < input.trajectories.size(); ++i)
-  {
-    data.push_back({i, input.last_state_h[i], input.last_state_g[i], input.trajectories[i]});
-  }
-
-  // Sort by h (then optionally g or something else)
+  // Sort by h ascending (lower h first)
   std::sort(data.begin(), data.end(), [](const IndexedData &a, const IndexedData &b)
             {
               if (a.h != b.h)
                 return a.h < b.h;
-              return a.g < b.g; // tie-breaker
-            });
+              return a.g < b.g; });
 
-  // Clustering
   RobotData result;
   std::vector<IndexedData> current_cluster;
   double cluster_start_value = data[0].h;
 
+  std::random_device rd;
+  std::mt19937 gen(rd());
+
+  auto pick_from_cluster = [&](std::vector<IndexedData> &cluster)
+  {
+    if (cluster.empty())
+      return;
+    size_t take = std::min(N, cluster.size());
+
+    if (stochastic)
+    {
+      // --- stochastic weighted sampling by h ---
+      double min_h_c = std::min_element(cluster.begin(), cluster.end(),
+                                        [](auto &a, auto &b)
+                                        { return a.h < b.h; })
+                           ->h;
+
+      // weights proportional to exp(alpha * (h - min_h))
+      double alpha = 2.0; // controls bias strength (larger = more bias)
+      std::vector<double> weights;
+      weights.reserve(cluster.size());
+      for (auto &c : cluster)
+        weights.push_back(std::exp(alpha * (c.h - min_h_c)));
+
+      std::discrete_distribution<> dist(weights.begin(), weights.end());
+      std::vector<bool> used(cluster.size(), false);
+
+      size_t picked = 0;
+      while (picked < take)
+      {
+        size_t idx = dist(gen);
+        if (!used[idx])
+        {
+          used[idx] = true;
+          result.trajectories.push_back(cluster[idx].traj);
+          result.last_state_h.push_back(cluster[idx].h);
+          result.last_state_g.push_back(cluster[idx].g);
+          ++picked;
+        }
+      }
+    }
+    else if (shuffle)
+    {
+      std::shuffle(cluster.begin(), cluster.end(), gen);
+      for (size_t i = 0; i < take; ++i)
+      {
+        result.trajectories.push_back(cluster[i].traj);
+        result.last_state_h.push_back(cluster[i].h);
+        result.last_state_g.push_back(cluster[i].g);
+      }
+    }
+    else
+    {
+      // deterministic top-N
+      for (size_t i = 0; i < take; ++i)
+      {
+        result.trajectories.push_back(cluster[i].traj);
+        result.last_state_h.push_back(cluster[i].h);
+        result.last_state_g.push_back(cluster[i].g);
+      }
+    }
+  };
+
+  // --- Cluster loop ---
   for (const auto &d : data)
   {
     if (std::fabs(d.h - cluster_start_value) > threshold)
     {
-      // Cluster ended, pick top N
-      size_t take = std::min(N, current_cluster.size());
-      for (size_t i = 0; i < take; ++i)
-      {
-        result.trajectories.push_back(current_cluster[i].traj);
-        result.last_state_h.push_back(current_cluster[i].h);
-        result.last_state_g.push_back(current_cluster[i].g);
-      }
-
+      pick_from_cluster(current_cluster);
       current_cluster.clear();
       cluster_start_value = d.h;
     }
-
     current_cluster.push_back(d);
   }
 
-  // Handle final cluster
-  if (!current_cluster.empty())
-  {
-    if (shuffle)
-    {
-      std::random_device rd;
-      std::mt19937 gen(rd());
-      std::shuffle(current_cluster.begin(), current_cluster.end(), gen);
-    }
-    size_t take = std::min(N, current_cluster.size());
-    for (size_t i = 0; i < take; ++i)
-    {
-      result.trajectories.push_back(current_cluster[i].traj);
-      result.last_state_h.push_back(current_cluster[i].h);
-      result.last_state_g.push_back(current_cluster[i].g);
-    }
-  }
+  // Final cluster
+  pick_from_cluster(current_cluster);
+
   return result;
 }
 

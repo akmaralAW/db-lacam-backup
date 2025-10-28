@@ -128,16 +128,13 @@ int main(int argc, char *argv[])
   if (problem.robotTypes[0] == "unicycle1_v0" || problem.robotTypes[0] == "unicycle1_sphere_v0")
   {
     motionsFile = "../new_format_motions/unicycle1_v0/spread/unicycle1_v0.bin.im.bin.sp.bin";
-    // motionsFile = "../new_format_motions/unicycle1_v0/spread/unicycle1_v0_1000.bin.im.bin.sp.bin";
   }
   else if (problem.robotTypes[0] == "integrator1_2d_v0")
   {
     motionsFile = "../new_format_motions/integrator1_2d_v0/unit_length2/integrator1_2d_v0.bin.im.bin.sp.bin";
-    // motionsFile = "../new_format_motions/integrator1_2d_v0/my_motions2.bin"; // handcrafted for debugging
   }
   else if (problem.robotTypes[0] == "integrator2_3d_v0")
   {
-    // motionsFile = "../new_format_motions/integrator2_3d_v0/spread/integrator2_3d_v0.bin.im.bin.sp.bin";
     motionsFile = "../new_format_motions/integrator2_3d_v0/short/integrator2_3d_v0.bin.im.bin.sp.bin";
     use_nn = true;
   }
