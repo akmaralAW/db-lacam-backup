@@ -1,0 +1,10 @@
+name: quadrotor_0-recovery
+environment:
+  min: [-1, -1, -2]
+  max: [1, 2, 2]
+  obstacles: []
+robots:
+  - type: quad3d_v0
+    start:
+      [0.0, 0.0, 1.0, -0.9990482, 0., 0., 0.0436194, 0., 0., 0., 0., 0., 0.]
+    goal: [0., .8, 1., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0.]
